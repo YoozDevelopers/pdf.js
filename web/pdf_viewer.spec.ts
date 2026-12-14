@@ -156,4 +156,52 @@ describe("PDFViewer.setDocument (DR-24186)", () => {
 
     container.remove();
   });
+
+  it("should not set the late pages of a replaced document on the views of the document that replaced it", async () => {
+    const container = document.createElement("div");
+    const viewerDiv = document.createElement("div");
+    container.append(viewerDiv);
+    document.body.append(container);
+    const pdfViewer = new PDFViewer({
+      container,
+      viewer: viewerDiv,
+      eventBus,
+      l10n,
+    });
+
+    // a 3-page document, replaced while its pages 2 and 3 are still being read
+    const replaced = createDocumentStub(3);
+    pdfViewer.setDocument(replaced.pdfDocument);
+    let replacedPages = "pending";
+    pdfViewer.pagesPromise.then(
+      () => (replacedPages = "resolved"),
+      () => (replacedPages = "rejected")
+    );
+    replaced.give(1);
+    await nextTimer();
+    expect(replaced.asked(3)).toBe(true);
+
+    // the next document has 2 pages, its views are built, its page 2 is still being read
+    pdfViewer.setDocument(null);
+    const next = createDocumentStub(2);
+    pdfViewer.setDocument(next.pdfDocument);
+    next.give(1);
+    await nextTimer();
+    expect(next.asked(2)).toBe(true);
+
+    // the pages 2 and 3 of the replaced document come back late, read all the same
+    replaced.give(2);
+    replaced.give(3);
+    await nextTimer();
+    expect(pdfViewer.getPageView(1).pdfPage).toBeFalsy();
+    // they still settle the pages of their own document
+    expect(replacedPages).toBe("resolved");
+
+    next.give(2);
+    await nextTimer();
+    expect(pdfViewer.getPageView(1).pdfPage).toBeTruthy();
+    await expect(pdfViewer.pagesPromise).resolves.toBeUndefined();
+
+    container.remove();
+  });
 });

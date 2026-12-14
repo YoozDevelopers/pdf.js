@@ -1229,9 +1229,13 @@ class PDFViewer {
           for (let pageNum = 2; pageNum <= pagesCount; ++pageNum) {
             const promise = pdfDocument.getPage(pageNum).then(
               pdfPage => {
-                const pageView = this._pages[pageNum - 1];
-                if (!pageView.pdfPage) {
-                  pageView.setPdfPage(pdfPage);
+                // MODIF - DR-24186 a page of a document replaced meanwhile
+                // is not set on the views of the document that replaced it
+                if (pdfDocument === this.pdfDocument) {
+                  const pageView = this._pages[pageNum - 1];
+                  if (!pageView.pdfPage) {
+                    pageView.setPdfPage(pdfPage);
+                  }
                 }
                 if (--getPagesLeft === 0) {
                   pagesCapability.resolve();
