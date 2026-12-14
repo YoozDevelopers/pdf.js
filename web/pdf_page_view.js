@@ -179,6 +179,9 @@ class PDFPageView extends BasePDFPageView {
 
   #layers = [null, null, null, null];
 
+  // MODIF - text content of the wordLayer, loaded while the canvas renders
+  #wordLayerTextContentPromise = null;
+
   /**
    * @param {PDFPageViewOptions} options
    */
@@ -464,14 +467,29 @@ class PDFPageView extends BasePDFPageView {
     );
   }
 
-  async #renderWordLayer() {
-    let error = null;
+  /**
+   * @param {WordLayer} wordLayer - The word layer of the draw that renders it.
+   * @param {Promise<Object>} textContentPromise - Its text content, requested
+   *   by that draw.
+   * @returns {Promise<boolean>} false when that draw has been cancelled.
+   */
+  async #renderWordLayer(wordLayer, textContentPromise) {
+    // MODIF - without its text content, the word layer is rendered with no
+    // words.
     try {
-      await this.wordLayer.render(this.viewport);
+      wordLayer.textContent = await textContentPromise;
+    } catch (ex) {
+      console.error(`#renderWordLayer - getTextContent: "${ex}".`);
+    }
+    if (wordLayer !== this.wordLayer) {
+      return false;
+    }
+    try {
+      await wordLayer.render(this.viewport);
     } catch (ex) {
       console.error(`#renderWordLayer: "${ex}".`);
-      error = ex;
     }
+    return true;
   }
 
   #dispatchLayerRendered(name, error) {
@@ -978,10 +996,11 @@ class PDFPageView extends BasePDFPageView {
       this.annotationLayer = null;
       this._annotationCanvasMap = null;
     }
-    // MODIF - cleaning wordLayer in next 8 lines
+    // MODIF - cleaning wordLayer in next 9 lines
     if (this.wordLayer) {
       this.wordLayer.cleanup();
       this.wordLayer = null;
+      this.#wordLayerTextContentPromise = null;
       this.wordLayerResolve = null;
       this.wordLayerPromise = new Promise((resolve, reject) => {
         this.wordLayerResolve = resolve;
@@ -1152,9 +1171,14 @@ class PDFPageView extends BasePDFPageView {
       }
     }
 
-    // MODIF - creating wordLayer in next 17 lines
+    // MODIF - creating wordLayer in next 29 lines.
+    // Its text content is not awaited here: draw() must start the rendering
+    // without yielding, otherwise a zoom change in between starts a second
+    // draw() and the page canvas is never inserted (DR-24186).
     if (!this.wordLayer) {
-      const textContent = await pdfPage.getTextContent();
+      this.#wordLayerTextContentPromise = pdfPage.getTextContent();
+      // Its failure is reported by #renderWordLayer, if it is ever reached.
+      this.#wordLayerTextContentPromise.catch(() => {});
       const style = window.getComputedStyle(this.div);
       const { linkService } = this.#layerProperties;
       this.wordLayer = new WordLayer({
@@ -1165,7 +1189,6 @@ class PDFPageView extends BasePDFPageView {
         findController: this.baseViewer.isInPresentationMode
           ? null
           : this.baseViewer.findController,
-        textContent,
         linkService,
         pageView: this,
         cursorTools: this.baseViewer.cursorTools,
@@ -1176,6 +1199,8 @@ class PDFPageView extends BasePDFPageView {
         },
       });
     }
+    const { wordLayer } = this;
+    const wordLayerTextContentPromise = this.#wordLayerTextContentPromise;
 
     if (
       !this.annotationLayer &&
@@ -1302,8 +1327,13 @@ class PDFPageView extends BasePDFPageView {
         await this.#renderAnnotationLayer(textLayerPromise);
       }
 
-      if (this.wordLayer) {
-        await this.#renderWordLayer();
+      // MODIF - rendering the wordLayer of this draw in next 8 lines
+      if (wordLayer) {
+        if (
+          !(await this.#renderWordLayer(wordLayer, wordLayerTextContentPromise))
+        ) {
+          return; // The rendering has been cancelled meanwhile.
+        }
         this.wordLayerHasRenderedResolve(true);
       }
       this.drawLayer ||= new DrawLayerBuilder({
