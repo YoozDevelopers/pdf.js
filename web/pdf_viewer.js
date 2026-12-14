@@ -963,6 +963,10 @@ class PDFViewer {
     if (!pdfDocument) {
       return;
     }
+    // MODIF - DR-24186 the pages of a document replaced while they load settle
+    // the promise of this document only, not the one of the document that
+    // replaced it (renewed by _resetView)
+    const pagesCapability = this._pagesCapability;
     const pagesCount = pdfDocument.numPages;
     const firstPagePromise = pdfDocument.getPage(1);
     // Rendering (potentially) depends on this, hence fetching it immediately.
@@ -991,8 +995,13 @@ class PDFViewer {
       eventBus.dispatch("scrollmodechanged", { source: this, mode });
     }
 
-    this._pagesCapability.promise.then(
+    pagesCapability.promise.then(
       () => {
+        // MODIF - DR-24186 the document was replaced while its pages loaded:
+        // nothing to announce
+        if (pdfDocument !== this.pdfDocument) {
+          return;
+        }
         eventBus.dispatch("pagesloaded", { source: this, pagesCount });
       },
       () => {
@@ -1208,13 +1217,13 @@ class PDFViewer {
             pagesCount > PagesCountLimit.FORCE_LAZY_PAGE_INIT
           ) {
             // XXX: Printing is semi-broken with auto fetch disabled.
-            this._pagesCapability.resolve();
+            pagesCapability.resolve();
             return;
           }
           let getPagesLeft = pagesCount - 1; // The first page was already loaded.
 
           if (getPagesLeft <= 0) {
-            this._pagesCapability.resolve();
+            pagesCapability.resolve();
             return;
           }
           for (let pageNum = 2; pageNum <= pagesCount; ++pageNum) {
@@ -1225,7 +1234,7 @@ class PDFViewer {
                   pageView.setPdfPage(pdfPage);
                 }
                 if (--getPagesLeft === 0) {
-                  this._pagesCapability.resolve();
+                  pagesCapability.resolve();
                 }
               },
               reason => {
@@ -1234,7 +1243,7 @@ class PDFViewer {
                   reason
                 );
                 if (--getPagesLeft === 0) {
-                  this._pagesCapability.resolve();
+                  pagesCapability.resolve();
                 }
               }
             );
@@ -1263,7 +1272,7 @@ class PDFViewer {
       .catch(reason => {
         console.error("Unable to initialize viewer", reason);
 
-        this._pagesCapability.reject(reason);
+        pagesCapability.reject(reason);
       });
   }
 
