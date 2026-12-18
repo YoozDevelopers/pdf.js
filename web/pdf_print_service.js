@@ -236,7 +236,7 @@ class PDFPrintService {
           resolve();
           return;
         }
-        // MODIF - change print call function for next 36 lines
+        // MODIF - change print call function, until « fin Modif »
         /**
          * EFR DR-8560 On injecte le css nescessaire pour que l'impression ce passe bien
          */
@@ -261,22 +261,51 @@ class PDFPrintService {
                 max-height: 100%;
               }
             </style>
-            <script>
-              window.addEventListener("load", function(){
-                window.onafterprint = () => {
-                  window.close();
-                };
-                window.print();
-              });
-            </script>
         </head>`);
         openWindow.document.write(this.printContainer.innerHTML);
+        // MODIF - DR-31071 the print window inherits the Content-Security-Policy
+        // of this page: an inline script written in it is refused when
+        // script-src has no 'unsafe-inline'. The print is started from here,
+        // once the written document and its images are loaded. The listener
+        // is set after the writes (document.open() removes the earlier ones)
+        // and before document.close(), which lets the load event fire.
+        // This window is not closed here: the host application must close it
+        // after its native afterprint. It is told that the pages are written
+        // by the afterprint this service dispatches once this promise is
+        // resolved, so the print never starts before that: a print dialog
+        // that blocks this page's timers would otherwise end before the host
+        // listens to the print window.
+        const startPrint = () => {
+          openWindow.focus();
+          openWindow.print();
+        };
+        let resolved = false;
+        let loadedBeforeResolution = false;
+        openWindow.addEventListener(
+          "load",
+          () => {
+            if (resolved) {
+              startPrint();
+            } else {
+              loadedBeforeResolution = true;
+            }
+          },
+          { once: true }
+        );
         openWindow.document.close();
-        openWindow.focus();
         // fin Modif
 
-        // Delay promise resolution in case print() was not synchronous.
-        setTimeout(resolve, 20); // Tidy-up.
+        // MODIF - DR-31071 until « fin Modif »: the resolution is delayed as
+        // upstream, and the print starts after it (see above). The macrotask
+        // lets the resolution reach the host application first.
+        setTimeout(() => {
+          resolve(); // Tidy-up.
+          resolved = true;
+          if (loadedBeforeResolution) {
+            setTimeout(startPrint, 0);
+          }
+        }, 20);
+        // fin Modif
       }, 0);
     });
   }
